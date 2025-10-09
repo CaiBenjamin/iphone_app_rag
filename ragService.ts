@@ -57,18 +57,36 @@ export function findRelevantMemories(
   topK: number = 3,
 ): Memory[] {
   // Calculate similarity scores for all memories
+  const now = Date.now();
   const memoriesWithScores = memories
     .filter(m => m.embedding && m.embedding.length > 0)
-    .map(memory => ({
-      memory,
-      score: cosineSimilarity(queryEmbedding, memory.embedding!),
-    }))
-    .sort((a, b) => b.score - a.score)
+    .map(memory => {
+      const similarityScore = cosineSimilarity(queryEmbedding, memory.embedding!);
+      
+      // Add recency boost: newer memories get a bonus
+      // Memories less than 7 days old get up to 0.1 boost
+      const ageInDays = (now - memory.timestamp) / (1000 * 60 * 60 * 24);
+      const recencyBoost = Math.max(0, 0.1 * (1 - ageInDays / 7));
+      
+      return {
+        memory,
+        score: similarityScore + recencyBoost,
+        similarity: similarityScore,
+      };
+    })
+    .sort((a, b) => {
+      // Primary sort by score (similarity + recency boost)
+      if (Math.abs(b.score - a.score) > 0.05) {
+        return b.score - a.score;
+      }
+      // If scores are very close, prefer more recent
+      return b.memory.timestamp - a.memory.timestamp;
+    })
     .slice(0, topK);
 
-  // Return memories with score > threshold (0.7 is pretty similar)
+  // Return memories with score > threshold (0.5 is moderately similar)
   return memoriesWithScores
-    .filter(item => item.score > 0.5)
+    .filter(item => item.similarity > 0.5)
     .map(item => item.memory);
 }
 
@@ -82,9 +100,16 @@ export async function generateAnswer(
       return "I couldn't find any relevant memories for your question. Try asking about something you've recorded.";
     }
 
-    // Create context from memories
-    const context = relevantMemories
-      .map((m, i) => `${i + 1}. ${m.text}`)
+    // Create context from memories, sorted by recency (most recent first)
+    const sortedMemories = [...relevantMemories].sort(
+      (a, b) => b.timestamp - a.timestamp,
+    );
+    
+    const context = sortedMemories
+      .map((m, i) => {
+        const date = new Date(m.timestamp).toLocaleDateString();
+        return `${i + 1}. [${date}] ${m.text}`;
+      })
       .join('\n');
 
     const response = await axios.post(
@@ -95,11 +120,11 @@ export async function generateAnswer(
           {
             role: 'system',
             content:
-              'You are a helpful assistant that answers questions based on the user\'s saved memories. Be concise and direct. If the information is in the memories, extract and present it clearly. If not, say you don\'t have that information.',
+              'You are a helpful assistant that answers questions based on the user\'s saved memories. Be concise and direct. IMPORTANT: If there are conflicting memories about the same topic, ALWAYS prioritize the most recent one (check the dates). If the information is in the memories, extract and present it clearly. If not, say you don\'t have that information.',
           },
           {
             role: 'user',
-            content: `Based on these memories:\n\n${context}\n\nQuestion: ${query}`,
+            content: `Based on these memories (ordered by date, newest first):\n\n${context}\n\nQuestion: ${query}`,
           },
         ],
         temperature: 0.7,
@@ -118,5 +143,25 @@ export async function generateAnswer(
     console.error('Error generating answer:', error);
     throw error;
   }
+}
+
+// Detect if a new memory conflicts with existing ones
+export async function detectConflictingMemories(
+  newMemoryText: string,
+  newMemoryEmbedding: number[],
+  existingMemories: Memory[],
+): Promise<Memory[]> {
+  const conflictThreshold = 0.75; // High similarity indicates same topic
+  
+  const conflicts = existingMemories
+    .filter(m => m.embedding && m.embedding.length > 0)
+    .map(memory => ({
+      memory,
+      similarity: cosineSimilarity(newMemoryEmbedding, memory.embedding!),
+    }))
+    .filter(item => item.similarity > conflictThreshold)
+    .map(item => item.memory);
+
+  return conflicts;
 }
 

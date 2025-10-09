@@ -17,6 +17,7 @@ import {
   generateEmbedding,
   findRelevantMemories,
   generateAnswer,
+  detectConflictingMemories,
   Memory,
 } from './ragService';
 
@@ -53,6 +54,13 @@ function App() {
       // Generate embedding for the memory
       const embedding = await generateEmbedding(recordText.trim());
 
+      // Check for conflicting memories
+      const conflicts = await detectConflictingMemories(
+        recordText.trim(),
+        embedding,
+        memories,
+      );
+
       const newMemory: Memory = {
         id: Date.now().toString(),
         text: recordText.trim(),
@@ -60,18 +68,89 @@ function App() {
         embedding,
       };
 
-      const updatedMemories = [newMemory, ...memories];
-      setMemories(updatedMemories);
+      let updatedMemories: Memory[];
 
-      await AsyncStorage.setItem('memories', JSON.stringify(updatedMemories));
-      setRecordText('');
-      Alert.alert('Success', 'Memory saved with AI embedding!');
+      if (conflicts.length > 0) {
+        // Show alert about conflicts
+        Alert.alert(
+          'Conflicting Memories Detected',
+          `This memory seems similar to ${conflicts.length} existing ${
+            conflicts.length === 1 ? 'memory' : 'memories'
+          }. The older ${
+            conflicts.length === 1 ? 'memory' : 'memories'
+          } will be removed to keep your information up to date.`,
+          [
+            {
+              text: 'Keep Both',
+              style: 'cancel',
+              onPress: () => {
+                // Keep all memories
+                updatedMemories = [newMemory, ...memories];
+                finalizeMemorySave(updatedMemories);
+              },
+            },
+            {
+              text: 'Replace Old',
+              onPress: () => {
+                // Remove conflicting memories
+                const conflictIds = new Set(conflicts.map(c => c.id));
+                updatedMemories = [
+                  newMemory,
+                  ...memories.filter(m => !conflictIds.has(m.id)),
+                ];
+                finalizeMemorySave(updatedMemories);
+              },
+            },
+          ],
+        );
+      } else {
+        updatedMemories = [newMemory, ...memories];
+        await finalizeMemorySave(updatedMemories);
+      }
     } catch (error) {
       console.error('Error saving memory:', error);
-      Alert.alert('Error', 'Failed to save memory. Check your API key in config.ts');
+      Alert.alert(
+        'Error',
+        'Failed to save memory. Check your API key in config.ts',
+      );
+      setIsLoading(false);
+    }
+  };
+
+  const finalizeMemorySave = async (updatedMemories: Memory[]) => {
+    try {
+      setMemories(updatedMemories);
+      await AsyncStorage.setItem('memories', JSON.stringify(updatedMemories));
+      setRecordText('');
+      // Memory saved successfully - no popup needed
+    } catch (error) {
+      console.error('Error saving memory:', error);
+      Alert.alert('Error', 'Failed to save memory.');
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const deleteMemory = async (memoryId: string) => {
+    Alert.alert(
+      'Delete Memory',
+      'Are you sure you want to delete this memory?',
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const updatedMemories = memories.filter(m => m.id !== memoryId);
+            setMemories(updatedMemories);
+            await AsyncStorage.setItem(
+              'memories',
+              JSON.stringify(updatedMemories),
+            );
+          },
+        },
+      ],
+    );
   };
 
   const searchMemories = async () => {
@@ -180,9 +259,16 @@ function App() {
                 memories.map(memory => (
                   <View key={memory.id} style={styles.memoryCard}>
                     <Text style={styles.memoryText}>{memory.text}</Text>
-                    <Text style={styles.memoryDate}>
-                      {new Date(memory.timestamp).toLocaleDateString()}
-                    </Text>
+                    <View style={styles.memoryFooter}>
+                      <Text style={styles.memoryDate}>
+                        {new Date(memory.timestamp).toLocaleDateString()}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => deleteMemory(memory.id)}
+                        style={styles.deleteButton}>
+                        <Text style={styles.deleteButtonText}>Delete</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 ))
               )}
@@ -359,11 +445,27 @@ const styles = StyleSheet.create({
   memoryText: {
     fontSize: 15,
     color: '#333',
-    marginBottom: 5,
+    marginBottom: 8,
+  },
+  memoryFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   memoryDate: {
     fontSize: 12,
     color: '#999',
+  },
+  deleteButton: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    backgroundColor: '#ffebee',
+    borderRadius: 5,
+  },
+  deleteButtonText: {
+    fontSize: 12,
+    color: '#c62828',
+    fontWeight: '600',
   },
   emptyText: {
     fontSize: 14,
