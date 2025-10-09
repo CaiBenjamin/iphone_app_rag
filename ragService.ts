@@ -54,7 +54,7 @@ export function findRelevantMemories(
   query: string,
   queryEmbedding: number[],
   memories: Memory[],
-  topK: number = 3,
+  topK: number = 5,
 ): Memory[] {
   // Calculate similarity scores for all memories
   const now = Date.now();
@@ -84,9 +84,9 @@ export function findRelevantMemories(
     })
     .slice(0, topK);
 
-  // Return memories with score > threshold (0.5 is moderately similar)
+  // Return memories with score > threshold (0.3 is a lower threshold to be more inclusive)
   return memoriesWithScores
-    .filter(item => item.similarity > 0.5)
+    .filter(item => item.similarity > 0.3)
     .map(item => item.memory);
 }
 
@@ -120,7 +120,7 @@ export async function generateAnswer(
           {
             role: 'system',
             content:
-              'You are a helpful assistant that answers questions based on the user\'s saved memories. Be concise and direct. IMPORTANT: If there are conflicting memories about the same topic, ALWAYS prioritize the most recent one (check the dates). If the information is in the memories, extract and present it clearly. If not, say you don\'t have that information.',
+              'You are a helpful assistant that answers questions based on the user\'s saved memories. Be concise and direct. If there are multiple relevant memories, present ALL of them with their specific details (dates, times, differences). Only mention conflicts if memories directly contradict each other. If the information is in the memories, extract and present it clearly. If not, say you don\'t have that information.',
           },
           {
             role: 'user',
