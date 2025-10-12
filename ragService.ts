@@ -56,38 +56,85 @@ export function findRelevantMemories(
   memories: Memory[],
   topK: number = 5,
 ): Memory[] {
-  // Calculate similarity scores for all memories
-  const now = Date.now();
-  const memoriesWithScores = memories
-    .filter(m => m.embedding && m.embedding.length > 0)
-    .map(memory => {
-      const similarityScore = cosineSimilarity(queryEmbedding, memory.embedding!);
-      
-      // Add recency boost: newer memories get a bonus
-      // Memories less than 7 days old get up to 0.1 boost
-      const ageInDays = (now - memory.timestamp) / (1000 * 60 * 60 * 24);
-      const recencyBoost = Math.max(0, 0.1 * (1 - ageInDays / 7));
-      
-      return {
-        memory,
-        score: similarityScore + recencyBoost,
-        similarity: similarityScore,
-      };
-    })
-    .sort((a, b) => {
-      // Primary sort by score (similarity + recency boost)
-      if (Math.abs(b.score - a.score) > 0.05) {
-        return b.score - a.score;
-      }
-      // If scores are very close, prefer more recent
-      return b.memory.timestamp - a.memory.timestamp;
-    })
-    .slice(0, topK);
+  console.log(`🔍 RAG Search Debug:`);
+  console.log(`Query: "${query}"`);
+  console.log(`Total memories: ${memories.length}`);
+  
+  // ALWAYS start with simple keyword search - this should work 100% of the time
+  console.log(`🎯 Starting with keyword search (bypassing embeddings for now)`);
+  
+  const results = performKeywordSearch(query, memories);
+  console.log(`🎉 Keyword search returned ${results.length} results`);
+  
+  return results;
+}
 
-  // Return memories with score > threshold (0.3 is a lower threshold to be more inclusive)
-  return memoriesWithScores
-    .filter(item => item.similarity > 0.3)
-    .map(item => item.memory);
+// Separate function for keyword search
+export function performKeywordSearch(query: string, memories: Memory[]): Memory[] {
+  console.log(`🔍 Keyword Search Starting`);
+  console.log(`Query: "${query}"`);
+  console.log(`Memories to search: ${memories.length}`);
+  
+  // Log all memories for debugging
+  memories.forEach((memory, index) => {
+    console.log(`Memory ${index + 1}: "${memory.text}"`);
+  });
+  
+  // Very simple approach - check if ANY word from query appears in ANY memory
+  const queryWords = query.toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .split(/\s+/)
+    .filter(word => word.length > 2);
+    
+  console.log(`Query words: [${queryWords.join(', ')}]`);
+  
+  const matches = [];
+  
+  for (const memory of memories) {
+    const memoryText = memory.text.toLowerCase();
+    let score = 0;
+    const matchedWords = [];
+    
+    for (const word of queryWords) {
+      if (memoryText.includes(word)) {
+        score += 1;
+        matchedWords.push(word);
+        console.log(`✅ MATCH: "${word}" found in "${memory.text}"`);
+      }
+    }
+    
+    if (score > 0) {
+      matches.push({
+        memory,
+        score,
+        matchedWords
+      });
+    }
+  }
+  
+  console.log(`📊 Total matches found: ${matches.length}`);
+  
+  // Sort by score (number of matching words)
+  matches.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return b.memory.timestamp - a.memory.timestamp;
+  });
+  
+  matches.forEach(match => {
+    console.log(`Result: "${match.memory.text}" (score: ${match.score}, words: [${match.matchedWords.join(', ')}])`);
+  });
+  
+  const results = matches.slice(0, 3).map(item => item.memory);
+  
+  // If still no results, return the most recent memory as absolute fallback
+  if (results.length === 0 && memories.length > 0) {
+    console.log(`⚠️ No keyword matches, returning most recent memory`);
+    const mostRecent = memories.sort((a, b) => b.timestamp - a.timestamp)[0];
+    return [mostRecent];
+  }
+  
+  console.log(`🎯 Returning ${results.length} results`);
+  return results;
 }
 
 // Generate a natural language answer using GPT

@@ -19,6 +19,7 @@ import {
   generateEmbedding,
   findRelevantMemories,
   generateAnswer,
+  performKeywordSearch,
   Memory,
 } from './ragService';
 
@@ -28,6 +29,7 @@ function App() {
   const [queryText, setQueryText] = useState('');
   const [lastAskedQuestion, setLastAskedQuestion] = useState<string>('');
   const [memories, setMemories] = useState<Memory[]>([]);
+  const memoriesRef = useRef<Memory[]>([]);
   const [searchResults, setSearchResults] = useState<Memory[]>([]);
   const [aiAnswer, setAiAnswer] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
@@ -48,6 +50,11 @@ function App() {
       Voice.destroy().then(Voice.removeAllListeners);
     };
   }, []);
+
+  // Keep a ref with the latest memories to avoid stale closures in voice callbacks
+  useEffect(() => {
+    memoriesRef.current = memories;
+  }, [memories]);
 
   const setupVoice = () => {
     Voice.onSpeechStart = () => {
@@ -170,8 +177,8 @@ function App() {
         embedding,
       };
 
-      // Simply add the new memory without checking for conflicts
-      const updatedMemories = [newMemory, ...memories];
+      // Add the new memory to the latest list (use ref to avoid stale state)
+      const updatedMemories = [newMemory, ...memoriesRef.current];
       await finalizeMemorySave(updatedMemories);
     } catch (error) {
       console.error('Error saving memory:', error);
@@ -236,22 +243,44 @@ function App() {
     setLastAskedQuestion(text.trim());
     setQueryText('');
     
+    console.log(`🆘 EMERGENCY SEARCH STARTING`);
+    console.log(`Query: "${text.trim()}"`);
+    console.log(`Total memories: ${memoriesRef.current.length}`);
+    
+    // EMERGENCY: Super simple search that MUST work
+    const query = text.trim().toLowerCase();
+    const queryWords = query.split(' ').filter(word => word.length > 2);
+    console.log(`Query words: ${queryWords.join(', ')}`);
+    
+    const matches = [];
+    
+    const currentMemories = memoriesRef.current;
+    for (let i = 0; i < currentMemories.length; i++) {
+      const memory = currentMemories[i];
+      const memoryText = memory.text.toLowerCase();
+      console.log(`Checking memory ${i + 1}: "${memory.text}"`);
+      
+      let found = false;
+      for (const word of queryWords) {
+        if (memoryText.includes(word)) {
+          console.log(`✅ FOUND "${word}" in "${memory.text}"`);
+          found = true;
+          break;
+        }
+      }
+      
+      if (found) {
+        matches.push(memory);
+        console.log(`Added to matches: "${memory.text}"`);
+      }
+    }
+    
+    console.log(`🎯 Total matches found: ${matches.length}`);
+    setSearchResults(matches);
+    
     try {
-      // Generate embedding for the query
-      const queryEmbedding = await generateEmbedding(text.trim());
-
-      // Find relevant memories using semantic search
-      const relevant = findRelevantMemories(
-        text.trim(),
-        queryEmbedding,
-        memories,
-      );
-
-      setSearchResults(relevant);
-
-      // Generate natural language answer
-      if (relevant.length > 0) {
-        const answer = await generateAnswer(text.trim(), relevant);
+      if (matches.length > 0) {
+        const answer = await generateAnswer(text.trim(), matches);
         setAiAnswer(answer);
       } else {
         setAiAnswer(
@@ -259,8 +288,12 @@ function App() {
         );
       }
     } catch (error) {
-      console.error('Error searching memories:', error);
-      Alert.alert('Error', 'Failed to search. Check your API key in config.ts');
+      console.error('Error generating answer:', error);
+      if (matches.length > 0) {
+        setAiAnswer(`Found this memory: ${matches[0].text}`);
+      } else {
+        setAiAnswer('Search completed but no matches found.');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -414,7 +447,7 @@ function App() {
             <ScrollView style={styles.memoriesList}>
               {searchResults.length === 0 ? (
                 <Text style={styles.emptyText}>
-                  {queryText ? 'No matching memories found' : 'Enter a query above'}
+                  {lastAskedQuestion ? 'No matching memories found' : 'Enter a query above'}
                 </Text>
               ) : (
                 searchResults.map(memory => (
