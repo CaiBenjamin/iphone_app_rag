@@ -81,34 +81,44 @@ export function performKeywordSearch(query: string, memories: Memory[]): Memory[
   });
   
   // Very simple approach - check if ANY word from query appears in ANY memory
-  const queryWords = query.toLowerCase()
-    .replace(/[^\w\s]/g, ' ')
+  const normalize = (s: string) => s.toLowerCase().replace(/[^\w\s]/g, ' ');
+  const stem = (w: string) => {
+    if (w === 'left') return 'leave';
+    if (w.endsWith('s') && w.length > 3) return w.slice(0, -1);
+    return w;
+  };
+  const queryWords = normalize(query)
     .split(/\s+/)
+    .map(stem)
     .filter(word => word.length > 2);
-    
+  
   console.log(`Query words: [${queryWords.join(', ')}]`);
   
   const matches = [];
   
+  const timestamps = memories.map(m => m.timestamp);
+  const minTs = timestamps.length ? Math.min(...timestamps) : 0;
+  const maxTs = timestamps.length ? Math.max(...timestamps) : 1;
+  const range = Math.max(1, maxTs - minTs);
   for (const memory of memories) {
-    const memoryText = memory.text.toLowerCase();
-    let score = 0;
-    const matchedWords = [];
-    
+    const memoryText = normalize(memory.text);
+    const stemmedText = normalize(memoryText)
+      .split(/\s+/)
+      .map(stem)
+      .join(' ');
+    let termMatches = 0;
+    const matchedWords = [] as string[];
     for (const word of queryWords) {
-      if (memoryText.includes(word)) {
-        score += 1;
+      if (stemmedText.includes(word)) {
+        termMatches += 1;
         matchedWords.push(word);
         console.log(`✅ MATCH: "${word}" found in "${memory.text}"`);
       }
     }
-    
-    if (score > 0) {
-      matches.push({
-        memory,
-        score,
-        matchedWords
-      });
+    if (termMatches > 0) {
+      const recencyBoost = 0.5 + 0.5 * ((memory.timestamp - minTs) / range);
+      const score = termMatches + recencyBoost;
+      matches.push({ memory, score, matchedWords });
     }
   }
   
@@ -124,7 +134,7 @@ export function performKeywordSearch(query: string, memories: Memory[]): Memory[
     console.log(`Result: "${match.memory.text}" (score: ${match.score}, words: [${match.matchedWords.join(', ')}])`);
   });
   
-  const results = matches.slice(0, 3).map(item => item.memory);
+  const results = matches.slice(0, 5).map(item => item.memory);
   
   // If still no results, return the most recent memory as absolute fallback
   if (results.length === 0 && memories.length > 0) {
@@ -151,8 +161,10 @@ export async function generateAnswer(
     const sortedMemories = [...relevantMemories].sort(
       (a, b) => b.timestamp - a.timestamp,
     );
-    
-    const context = sortedMemories
+    const mostRecent = sortedMemories[0];
+    const recentDate = new Date(mostRecent.timestamp).toLocaleDateString();
+    const older = sortedMemories.slice(1);
+    const olderContext = older
       .map((m, i) => {
         const date = new Date(m.timestamp).toLocaleDateString();
         return `${i + 1}. [${date}] ${m.text}`;
@@ -167,15 +179,15 @@ export async function generateAnswer(
           {
             role: 'system',
             content:
-              'You are a helpful assistant that answers questions based on the user\'s saved memories. Be concise and direct. If there are multiple relevant memories, present ALL of them with their specific details (dates, times, differences). Only mention conflicts if memories directly contradict each other. If the information is in the memories, extract and present it clearly. If not, say you don\'t have that information.',
+              'You answer using the user\'s saved memories. Rules:\n- If multiple DISTINCT items match the query (e.g., multiple meetings or events), LIST THEM ALL clearly (bullets or concise lines) with dates/times.\n- If multiple memories conflict about the SAME item/location, the MOST RECENT wins; mention older conflicting entries briefly with dates.\n- Be concise and direct; do not invent details not present in memories.',
           },
           {
             role: 'user',
-            content: `Based on these memories (ordered by date, newest first):\n\n${context}\n\nQuestion: ${query}`,
+            content: `Most recent memory [${recentDate}]: ${mostRecent.text}\n\nOlder related memories:${older.length ? `\n${olderContext}` : ' none'}\n\nQuestion: ${query}`,
           },
         ],
         temperature: 0.7,
-        max_tokens: 150,
+        max_tokens: 220,
       },
       {
         headers: {

@@ -243,38 +243,12 @@ function App() {
     setLastAskedQuestion(text.trim());
     setQueryText('');
     
-    console.log(`🆘 EMERGENCY SEARCH STARTING`);
+    console.log(`🆘 SEARCH STARTING (centralized RAG search)`);
     console.log(`Query: "${text.trim()}"`);
     console.log(`Total memories: ${memoriesRef.current.length}`);
-    
-    // EMERGENCY: Super simple search that MUST work
-    const query = text.trim().toLowerCase();
-    const queryWords = query.split(' ').filter(word => word.length > 2);
-    console.log(`Query words: ${queryWords.join(', ')}`);
-    
-    const matches = [];
-    
+
     const currentMemories = memoriesRef.current;
-    for (let i = 0; i < currentMemories.length; i++) {
-      const memory = currentMemories[i];
-      const memoryText = memory.text.toLowerCase();
-      console.log(`Checking memory ${i + 1}: "${memory.text}"`);
-      
-      let found = false;
-      for (const word of queryWords) {
-        if (memoryText.includes(word)) {
-          console.log(`✅ FOUND "${word}" in "${memory.text}"`);
-          found = true;
-          break;
-        }
-      }
-      
-      if (found) {
-        matches.push(memory);
-        console.log(`Added to matches: "${memory.text}"`);
-      }
-    }
-    
+    const matches = performKeywordSearch(text.trim(), currentMemories);
     console.log(`🎯 Total matches found: ${matches.length}`);
     setSearchResults(matches);
     
